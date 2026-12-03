@@ -235,12 +235,22 @@ export async function desafioEncerrado(email: string): Promise<boolean> {
  * Dia 8. O marketplace barra closer que não está ativa em
  * `marketplace.authorized_emails`; é essa linha que entra aqui.
  *
- * - Idempotente: quem já tem linha (comprou o treinamento, cortesia, ou já
- *   passou por aqui) fica como está — inclusive "revoked". Um reembolso não é
- *   desfeito por abrir um dia do Desafio.
  * - `authorized_at` é o início do Desafio (a compra), não hoje: no Dia 8 ela já
  *   passou dos 7 dias de garantia, e a espera de 7 dias que o marketplace
  *   conta a partir dessa data não a trava de novo.
+ * - Quem já está `active` fica intocada: reescrever `authorized_at` por abrir
+ *   um dia poderia empurrar a espera de 7 dias para frente e trancar quem já
+ *   estava dentro.
+ * - Linha `revoked` é REATIVADA. O bônus do Desafio é um direito próprio: quem
+ *   chegou aqui tem `has_desafio` e o prazo em aberto (ver `requireDesafio`),
+ *   ou seja, pagou o Desafio e cumpriu oito dias dele. Um reembolso do Método
+ *   não cancela isso — e como a tabela tem UMA linha por e-mail, com um único
+ *   `status`, deixá-la revogada era negar o bônus em silêncio por causa de
+ *   outro produto. Era o caso que o suporte via como "não liberou e não sei
+ *   por quê".
+ * - Idempotente e seguro sob corrida: a inserção ignora conflito e a
+ *   reativação casa só com linha revogada, então dois renders simultâneos não
+ *   se atropelam.
  * - O sync marketplace → comunidade (pg_cron) vai ver a linha nova; para ela,
  *   que já está ativa no portal, só confirma o que existe.
  */
@@ -253,7 +263,7 @@ export async function liberarMarketplace(email: string): Promise<void> {
     { auth: { persistSession: false, autoRefreshToken: false } }
   ).schema("marketplace")
 
-  const { error } = await marketplace.from("authorized_emails").upsert(
+  const { error: erroAoInserir } = await marketplace.from("authorized_emails").upsert(
     {
       email: e,
       status: "active",
@@ -262,7 +272,28 @@ export async function liberarMarketplace(email: string): Promise<void> {
     },
     { onConflict: "email", ignoreDuplicates: true }
   )
-  if (error) console.error("[desafio] liberarMarketplace:", error.message)
+  if (erroAoInserir) {
+    console.error("[desafio] liberarMarketplace (insert):", erroAoInserir.message)
+    return
+  }
+
+  // `source` passa a 'desafio' porque é o que sustenta o acesso agora — sem
+  // isso a linha fica como um reembolso que voltou sozinho. `authorized_at` só
+  // é reescrito quando sabemos a data da compra; sem ela, a data antiga da
+  // linha é melhor que hoje, que recomeçaria a espera de 7 dias.
+  const { error: erroAoReativar } = await marketplace
+    .from("authorized_emails")
+    .update({
+      status: "active",
+      source: "desafio",
+      revoked_at: null,
+      ...(inicio && { authorized_at: inicio.toISOString() }),
+    })
+    .eq("email", e)
+    .eq("status", "revoked")
+  if (erroAoReativar) {
+    console.error("[desafio] liberarMarketplace (reativar):", erroAoReativar.message)
+  }
 }
 
 /**
