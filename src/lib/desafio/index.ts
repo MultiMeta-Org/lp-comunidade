@@ -202,11 +202,10 @@ export function calcularLiberacao(inicio: Date | null, agora: Date = new Date())
 
 /**
  * Quantos dias o Desafio fica aberto, contando do mesmo início da liberação
- * por semana (a compra válida mais recente, ou a cortesia). São os 21 dias com
- * folga para quem atrasou alguns; depois disso o ambiente fecha para a aluna.
- * Admin não tem prazo.
+ * por semana (a compra válida mais recente, ou a cortesia). Um ano de acesso;
+ * depois disso o ambiente fecha para a aluna. Admin não tem prazo.
  */
-export const PRAZO_DO_DESAFIO_DIAS = 30
+export const PRAZO_DO_DESAFIO_DIAS = 365
 
 /**
  * O dia em que ela ganha o Marketplace de bônus. A liberação acontece quando
